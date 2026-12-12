@@ -23,9 +23,9 @@ geocoding, [OSRM](https://router.project-osrm.org/) routing with alternatives,
   and clickable checkpoint markers (mile, ETA, wind/rain/snow, risk level).
   Colours: Low green · Moderate yellow · High orange · Severe red ·
   No Travel purple.
-- **0–48h departure slider:** shifts departure and re-colours every checkpoint
-  from the cached hourly forecast, so a driver can see whether leaving later
-  is safer. Changing the load weight also re-evaluates instantly.
+- **±12h departure slider (30-minute steps):** shifts departure and instantly
+  re-calculates ETAs, weather and risk for every checkpoint from the cached
+  hourly forecast. Changing the load weight also re-evaluates instantly.
 
 ## Risk logic (assessment table)
 
@@ -38,18 +38,13 @@ the worst of its three factors.
 | Rain | <0.10 in/hr | 0.10–0.25 | 0.25–0.50 | 0.50–1.00 | >1.00 in/hr |
 | Snow | <0.5 in/hr | 0.5–1.0 | 1.0–2.0 | 2.0–3.0 | >3.0 in/hr |
 
-Load rules (wind only):
+Load rule (wind only): load **over 40,000 lbs** escalates wind risk —
+25–34 mph (Moderate) counts as **High**, 35–44 mph (High) counts as
+**Severe**. No other load escalation.
 
-- **Empty trailer (0 lbs):** wind risk counts **double** in route scoring.
-  Interpretation, documented here and in code: the displayed wind level is
-  unchanged, but wind's contribution to the weighted checkpoint score (used
-  for average-risk comparison) is doubled.
-- **Light load (<10,000 lbs):** wind level raised one step (capped at No Travel).
-- **Heavy load (>35,000 lbs):** wind level lowered one step (floored at Low).
-- 10,000–35,000 lbs: unchanged.
-
-Recommendation order: routes with no "No Travel" checkpoints first, then
-fewest Severe checkpoints, then lowest average risk, then shortest drive time.
+Recommendation order (per spec): eliminate any route with a No Travel
+segment, then fewest Severe miles, then fewest High miles, then lowest
+average risk, then shortest travel time.
 
 Unit conversions (Open-Meteo defaults are metric): wind km/h → mph,
 rain mm/hr → in/hr, snowfall cm/hr → in/hr. Checkpoint ETA assumes constant
@@ -113,11 +108,5 @@ For production frontend build: `npm run build` (output in `frontend/dist`).
 - OSRM's public demo server sometimes returns fewer than 3 alternatives
   (e.g. Chicago → Denver returns 2). The app handles this gracefully.
 - Checkpoint ETA assumes constant speed; real traffic/rest stops are not modelled.
-- Risk thresholds follow the assessment table as provided; they should be
-  re-verified against the original assessment PDF before submission.
-
-## AI-tool note
-
-TODO before submission: confirm the assessment's AI-tool instruction in the
-original PDF/email and state usage honestly here and in the walkthrough video,
-per those instructions.
+- Risk thresholds, load rule, slider range and recommendation order were
+  verified against the original assessment PDF (2026-12-12).

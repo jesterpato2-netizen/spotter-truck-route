@@ -9,14 +9,10 @@ strictly greater than the Severe upper bound, per the table):
   snow in/hr:  Low <0.5, Moderate 0.5-1.0, High 1.0-2.0,
                Severe 2.0-3.0, No Travel >3.0
 
-Load rules (wind only):
-  empty trailer (load == 0 lbs): wind contribution is DOUBLED in route
-    scoring ("counts wind risk double"). The displayed wind level itself
-    is not inflated; the doubling applies to the weighted score used for
-    average-risk comparison. This is the documented interpretation.
-  light load (0 < load < 10,000 lbs): wind level raised one step (cap 4).
-  heavy load (load > 35,000 lbs): wind level lowered one step (floor 0).
-  10,000-35,000 lbs: unchanged.
+Load rule (wind only, per spec): load > 40,000 lbs escalates wind risk
+  one level in the Moderate/High bands:
+  wind 25-34 mph (Moderate) -> High; wind 35-44 mph (High) -> Severe.
+  No other load escalation.
 """
 LEVELS = ["Low", "Moderate", "High", "Severe", "No Travel"]
 
@@ -47,18 +43,9 @@ def snow_level(in_per_hr):
 
 
 def adjust_wind_level(level, load_lbs):
-    if load_lbs == 0:
-        return level  # empty: doubling happens in scoring, see below
-    if load_lbs < 10_000:
-        return min(4, level + 1)
-    if load_lbs > 35_000:
-        return max(0, level - 1)
+    if load_lbs > 40_000 and level in (1, 2):
+        return level + 1
     return level
-
-
-def wind_weight(load_lbs):
-    """Empty trailer: wind risk counts double in scoring."""
-    return 2.0 if load_lbs == 0 else 1.0
 
 
 def checkpoint_risk(wind_mph, rain_in_hr, snow_in_hr, load_lbs):
@@ -66,10 +53,8 @@ def checkpoint_risk(wind_mph, rain_in_hr, snow_in_hr, load_lbs):
     w = adjust_wind_level(w_raw, load_lbs)
     r = rain_level(rain_in_hr)
     s = snow_level(snow_in_hr)
-    level = max(w, r, s)
-    # Weighted score: wind counts double for an empty trailer.
-    weight = wind_weight(load_lbs)
-    score = (w * weight + r + s) / (weight + 2)
+    level = max(w, r, s)  # overall = highest of wind/rain/snow
+    score = level
     return {
         "level": level,
         "level_name": LEVELS[level],
@@ -81,26 +66,47 @@ def checkpoint_risk(wind_mph, rain_in_hr, snow_in_hr, load_lbs):
     }
 
 
+def _segment_miles(checkpoints):
+    miles = [c.get("mile", 0) for c in checkpoints]
+    segs = []
+    for i in range(len(miles)):
+        if i + 1 < len(miles):
+            segs.append(max(0.0, miles[i + 1] - miles[i]))
+        elif i > 0:
+            segs.append(max(0.0, miles[i] - miles[i - 1]))
+        else:
+            segs.append(0.0)
+    return segs
+
+
 def route_summary(checkpoints, duration_hours):
-    """checkpoints: list of dicts with level + score."""
     if not checkpoints:
-        return {
-            "no_travel_count": 0,
-            "severe_count": 0,
-            "average_risk": 0,
-            "max_level": 0,
-            "max_level_name": "Low",
-            "duration_hours": duration_hours,
-        }
-    levels = [c["level"] for c in checkpoints]
+        return {"no_travel_count":0,"severe_count":0,"high_count":0,"severe_miles":0,"high_miles":0,"average_risk":0,"max_level":0,"max_level_name":"Low","duration_hours":duration_hours}
+    levels=[c["level"] for c in checkpoints]
+    segs=_segment_miles(checkpoints)
     return {
-        "no_travel_count": sum(1 for x in levels if x == 4),
-        "severe_count": sum(1 for x in levels if x == 3),
-        "average_risk": round(sum(c["score"] for c in checkpoints) / len(checkpoints), 4),
+        "no_travel_count": sum(1 for x in levels if x==4),
+        "severe_count": sum(1 for x in levels if x==3),
+        "high_count": sum(1 for x in levels if x==2),
+        "severe_miles": round(sum(m for m,x in zip(segs,levels) if x==3),1),
+        "high_miles": round(sum(m for m,x in zip(segs,levels) if x==2),1),
+        "average_risk": round(sum(levels)/len(levels),4),
         "max_level": max(levels),
         "max_level_name": LEVELS[max(levels)],
         "duration_hours": duration_hours,
     }
+
+
+def recommendation_key(summary):
+    """Spec order: eliminate No Travel, fewest Severe miles, fewest High
+    miles, lowest average risk, shortest travel time."""
+    return (
+        1 if summary["no_travel_count"]>0 else 0,
+        summary.get("severe_miles", summary.get("severe_count",0)),
+        summary.get("high_miles", summary.get("high_count",0)),
+        summary["average_risk"],
+        summary["duration_hours"],
+    )
 
 
 def recommendation_key(summary):

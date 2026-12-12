@@ -55,10 +55,16 @@ export default function App() {
     const bounds = [];
     plan.routes.forEach((route, i) => {
       const isRec = route.recommended;
+      if (isRec) {
+        // Soft glow casing under the recommended route.
+        L.polyline(route.geometry, { color: "#38bdf8", weight: 14, opacity: 0.18 }).addTo(layerRef.current);
+        L.polyline(route.geometry, { color: "#ffffff", weight: 8, opacity: 0.25 }).addTo(layerRef.current);
+      }
       const line = L.polyline(route.geometry, {
         color: ROUTE_COLORS[i % ROUTE_COLORS.length],
         weight: isRec ? 6 : 3,
-        opacity: isRec ? 0.95 : 0.55,
+        opacity: isRec ? 1 : 0.5,
+        dashArray: isRec ? null : "6 6",
       }).addTo(layerRef.current);
       line.bindTooltip(`Route ${i + 1}${isRec ? " — RECOMMENDED" : ""}`);
       bounds.push(...route.geometry);
@@ -76,8 +82,8 @@ export default function App() {
         }
         const marker = L.circleMarker([cp.lat, cp.lng], {
           radius: isRec ? 6 : 4,
-          color: "#0b1220",
-          weight: 1,
+          color: "#ffffff",
+          weight: 2,
           fillColor: LEVEL_COLORS[cp.level],
           fillOpacity: 0.95,
         }).addTo(layerRef.current);
@@ -89,7 +95,13 @@ export default function App() {
         );
       });
     });
-    if (bounds.length) mapRef.current.fitBounds(bounds, { padding: [30, 30] });
+    const rec = plan.routes.find((r) => r.recommended) || plan.routes[0];
+    if (rec?.geometry?.length) {
+      const pin = (label, bg) => L.divIcon({ className: "map-pin", html: `<div style="background:${bg};color:#fff;font:700 11px system-ui;padding:3px 8px;border-radius:999px;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5);white-space:nowrap">${label}</div>`, iconSize: null });
+      L.marker(rec.geometry[0], { icon: pin("START", "#16a34a") }).addTo(layerRef.current);
+      L.marker(rec.geometry[rec.geometry.length - 1], { icon: pin("DESTINATION", "#dc2626") }).addTo(layerRef.current);
+    }
+    if (bounds.length) mapRef.current.fitBounds(bounds, { padding: [40, 40] });
   }, [plan]);
 
   async function onSearch(e) {
@@ -117,13 +129,9 @@ export default function App() {
   }
 
   const loadNote =
-    Number(loadLbs) === 0
-      ? "Empty trailer — wind risk counts double in scoring."
-      : Number(loadLbs) < 10000
-        ? "Light load — wind risk raised one level."
-        : Number(loadLbs) > 35000
-          ? "Heavy load — wind risk lowered one level."
-          : "Standard load — wind risk unchanged.";
+    Number(loadLbs) > 40000
+      ? "Over 40,000 lbs — Moderate wind counts as High, High wind as Severe."
+      : "Load up to 40,000 lbs — wind risk unchanged.";
 
   return (
     <div className="layout">
@@ -159,8 +167,8 @@ export default function App() {
           <>
             <div className="slider-box">
               <label>
-                Departure offset: <strong>+{offset}h</strong>
-                <input type="range" min="0" max="48" step="1" value={offset} onChange={(e) => setOffset(Number(e.target.value))} />
+                Departure time: <strong>{offset > 0 ? "+" : ""}{offset}h</strong>
+                <input type="range" min="-12" max="12" step="0.5" value={offset} onChange={(e) => setOffset(Number(e.target.value))} />
               </label>
               <small>Leaving {fmtTime(plan.departure)} — checkpoints re-colour by forecast. Try sliding to see if waiting is safer.</small>
             </div>

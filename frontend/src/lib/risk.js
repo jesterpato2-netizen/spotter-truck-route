@@ -16,13 +16,10 @@ export const snowLevel = (inHr) =>
   inHr > 3.0 ? 4 : band(inHr, [0.5, 1.0, 2.0, 3.0 + 1e-9]);
 
 export function adjustWindLevel(level, loadLbs) {
-  if (loadLbs === 0) return level; // empty: doubling happens in scoring
-  if (loadLbs < 10000) return Math.min(4, level + 1);
-  if (loadLbs > 35000) return Math.max(0, level - 1);
+  // Spec: load > 40,000 lbs escalates Moderate wind -> High, High -> Severe.
+  if (loadLbs > 40000 && (level === 1 || level === 2)) return level + 1;
   return level;
 }
-
-export const windWeight = (loadLbs) => (loadLbs === 0 ? 2.0 : 1.0);
 
 export function checkpointRisk(windMph, rainInHr, snowInHr, loadLbs) {
   const wRaw = windLevel(windMph);
@@ -30,8 +27,7 @@ export function checkpointRisk(windMph, rainInHr, snowInHr, loadLbs) {
   const r = rainLevel(rainInHr);
   const s = snowLevel(snowInHr);
   const level = Math.max(w, r, s);
-  const weight = windWeight(loadLbs);
-  const score = (w * weight + r + s) / (weight + 2);
+  const score = level;
   return {
     level,
     level_name: LEVELS[level],
@@ -43,14 +39,26 @@ export function checkpointRisk(windMph, rainInHr, snowInHr, loadLbs) {
   };
 }
 
+function segmentMiles(checkpoints) {
+  const miles = checkpoints.map((c) => c.mile || 0);
+  return miles.map((m, i) =>
+    i + 1 < miles.length ? Math.max(0, miles[i + 1] - m)
+    : i > 0 ? Math.max(0, m - miles[i - 1]) : 0);
+}
+
 export function routeSummary(checkpoints, durationHours) {
   if (!checkpoints.length)
-    return { no_travel_count: 0, severe_count: 0, average_risk: 0, max_level: 0, max_level_name: "Low", duration_hours: durationHours };
+    return { no_travel_count:0, severe_count:0, high_count:0, severe_miles:0, high_miles:0, average_risk:0, max_level:0, max_level_name:"Low", duration_hours:durationHours };
   const levels = checkpoints.map((c) => c.level);
+  const segs = segmentMiles(checkpoints);
+  const sumMiles = (lvl) => Math.round(segs.reduce((a,m,i)=>a+(levels[i]===lvl?m:0),0)*10)/10;
   return {
-    no_travel_count: levels.filter((x) => x === 4).length,
-    severe_count: levels.filter((x) => x === 3).length,
-    average_risk: Math.round((checkpoints.reduce((a, c) => a + c.score, 0) / checkpoints.length) * 10000) / 10000,
+    no_travel_count: levels.filter((x)=>x===4).length,
+    severe_count: levels.filter((x)=>x===3).length,
+    high_count: levels.filter((x)=>x===2).length,
+    severe_miles: sumMiles(3),
+    high_miles: sumMiles(2),
+    average_risk: Math.round((levels.reduce((a,b)=>a+b,0)/levels.length)*10000)/10000,
     max_level: Math.max(...levels),
     max_level_name: LEVELS[Math.max(...levels)],
     duration_hours: durationHours,
@@ -59,8 +67,8 @@ export function routeSummary(checkpoints, durationHours) {
 
 const key = (s) => [
   s.no_travel_count > 0 ? 1 : 0,
-  s.no_travel_count,
-  s.severe_count,
+  s.severe_miles ?? s.severe_count,
+  s.high_miles ?? s.high_count ?? 0,
   s.average_risk,
   s.duration_hours,
 ];
@@ -80,7 +88,7 @@ export function recommend(summaries) {
 
 // Re-evaluate a plan (from backend or fallback) at a departure offset in
 // hours, using each checkpoint's cached hourly forecast. This powers the
-// 0-48h slider without refetching.
+// ±12h slider (30-minute steps) without refetching.
 export function evaluateAtOffset(plan, offsetHours, loadLbs) {
   const baseDeparture = new Date(plan.base_departure || plan.departure).getTime();
   const routes = plan.routes.map((route) => {

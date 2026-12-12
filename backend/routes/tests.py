@@ -8,7 +8,6 @@ from .risk import (
     route_summary,
     snow_level,
     wind_level,
-    wind_weight,
 )
 
 
@@ -33,34 +32,29 @@ class ThresholdTests(SimpleTestCase):
 
 
 class LoadRuleTests(SimpleTestCase):
-    def test_light_load_raises_wind_one_level(self):
-        self.assertEqual(adjust_wind_level(1, 5_000), 2)
-        self.assertEqual(adjust_wind_level(4, 5_000), 4)  # capped
+    def test_over_40000_escalates_moderate_and_high_wind(self):
+        self.assertEqual(adjust_wind_level(1, 40_001), 2)  # 25-34 mph -> High
+        self.assertEqual(adjust_wind_level(2, 45_000), 3)  # 35-44 mph -> Severe
 
-    def test_heavy_load_lowers_wind_one_level(self):
-        self.assertEqual(adjust_wind_level(2, 40_000), 1)
-        self.assertEqual(adjust_wind_level(0, 40_000), 0)  # floor Low
+    def test_no_escalation_at_or_below_40000(self):
+        self.assertEqual(adjust_wind_level(1, 40_000), 1)
+        self.assertEqual(adjust_wind_level(2, 20_000), 2)
+        self.assertEqual(adjust_wind_level(2, 0), 2)
 
-    def test_mid_load_unchanged(self):
-        self.assertEqual(adjust_wind_level(2, 10_000), 2)
-        self.assertEqual(adjust_wind_level(2, 35_000), 2)
-
-    def test_empty_trailer_wind_counts_double_in_score(self):
-        self.assertEqual(wind_weight(0), 2.0)
-        self.assertEqual(wind_weight(20_000), 1.0)
-        empty = checkpoint_risk(40, 0, 0, 0)       # wind High=2, doubled
-        loaded = checkpoint_risk(40, 0, 0, 20_000)  # wind High=2
-        self.assertGreater(empty["score"], loaded["score"])
-        self.assertEqual(empty["level"], 2)
+    def test_no_escalation_outside_moderate_high_bands(self):
+        self.assertEqual(adjust_wind_level(0, 45_000), 0)
+        self.assertEqual(adjust_wind_level(3, 45_000), 3)
+        self.assertEqual(adjust_wind_level(4, 45_000), 4)
 
     def test_checkpoint_level_is_worst_factor(self):
         self.assertEqual(checkpoint_risk(10, 0.6, 0, 20_000)["level"], 3)
         self.assertEqual(checkpoint_risk(10, 0, 3.5, 20_000)["level_name"], "No Travel")
+        self.assertEqual(checkpoint_risk(30, 0, 0, 45_000)["level_name"], "High")
 
 
 class RecommendationTests(SimpleTestCase):
     def _summary(self, levels, hours):
-        cps = [{"level": x, "score": float(x)} for x in levels]
+        cps = [{"level": x, "score": float(x), "mile": i * 25} for i, x in enumerate(levels)]
         return route_summary(cps, hours)
 
     def test_no_travel_route_never_recommended_over_clean(self):
